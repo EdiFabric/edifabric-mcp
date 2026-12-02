@@ -2,7 +2,7 @@
 
 The version is set in `package.json`; `npm version` copies it into `server.json`, the Claude Code and Cursor plugins, the Claude Desktop bundle and the Gemini CLI extension. See [RELEASING.md](RELEASING.md).
 
-## Unreleased
+## 1.2.0
 
 - `split_edi` takes an optional splitter, `split` (`segment_id`, `segment_depth`, `loop_id`, as EdiNation copies it from a segment's Splitter), and then splits the file with ediFabric Native's splitter by transaction set or by a repeating loop, such as the claims of an 837. Each part is saved as JSON, `part-000001.json` and on, with `envelope.json` for the rest of the file and `split.json` listing where each part goes back. Without `split`, it saves each transaction set as its own EDI file, as before.
 - `build_edi` takes a folder of parts from `split_edi` as `input_path`, merges the parts back in the order of `split.json`, leaving out deleted ones, and sets the trailer counts (`SE01`, `GE01`, `IEA01`) to match. The new `update_counts` option does the same for a JSON file.
