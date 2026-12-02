@@ -29,6 +29,76 @@ export function splitSegments(edi) {
     return { segments, elementSeparator, segmentTerminator };
 }
 
+/**
+ * Sets the trailer counts of raw X12 to what the file holds: SE01 to the segments from ST to SE, GE01 to the
+ * transaction sets in the group, and IEA01 to the groups in the interchange. Used after parts are merged, added or
+ * removed. Everything else, including the control numbers and line breaks, stays as it is.
+ */
+export function updateCounts(edi) {
+    const bom = edi.startsWith('﻿') ? '﻿' : '';
+    const text = edi.slice(bom.length);
+    const start = text.length - text.trimStart().length;
+    const elementSeparator = text[start + 3];
+    const segmentTerminator = text[start + 105];
+    let segments = 0;
+    let transactions = 0;
+    let groups = 0;
+
+    const pieces = text.split(segmentTerminator).map((piece) => {
+        const lead = piece.match(/^\s*/)[0];
+        const fields = piece.slice(lead.length).split(elementSeparator);
+        switch (fields[0]) {
+            case 'ISA':
+                groups = 0;
+                break;
+            case 'GS':
+                groups++;
+                transactions = 0;
+                break;
+            case 'ST':
+                transactions++;
+                segments = 1;
+                break;
+            case 'SE':
+                fields[1] = String(++segments);
+                break;
+            case 'GE':
+                fields[1] = String(transactions);
+                break;
+            case 'IEA':
+                fields[1] = String(groups);
+                break;
+            case '':
+                return piece;
+            default:
+                segments++;
+        }
+        return lead + fields.join(elementSeparator);
+    });
+    return bom + pieces.join(segmentTerminator);
+}
+
+/** The line of the file a segment starts on, counting ISA as segment 1, for reports that point into the file. */
+export function lineOf(edi, position) {
+    const text = edi.replace(/^﻿/, '');
+    const start = text.length - text.trimStart().length;
+    const segmentTerminator = text[start + 105];
+    let line = 1 + (text.slice(0, start).match(/\n/g) || []).length;
+    let index = start;
+    for (let segment = 1; segment < position; segment++) {
+        const end = text.indexOf(segmentTerminator, index);
+        if (end < 0)
+            break;
+        // Count the line breaks up to the next segment, skipping the empty pieces between terminators.
+        let next = end + 1;
+        while (next < text.length && /\s/.test(text[next]))
+            next++;
+        line += (text.slice(index, next).match(/\n/g) || []).length;
+        index = next;
+    }
+    return line;
+}
+
 /** One interchange for each transaction set, keeping the envelopes, with the counts set to 1. */
 function* splitTransactions(interchanges) {
     for (const interchange of interchanges) {
@@ -72,6 +142,10 @@ export default {
     summarize: (interchanges) => ({ transaction_count: countTransactions(interchanges), interchanges: summarizeInterchanges(interchanges) }),
     describeErrors,
     splitTransactions,
+    updateCounts,
+    lineOf,
+    // What a split part is: a transaction set by its type and control number, otherwise its first segment.
+    describePart: (part) => (part?.ST ? `${part.ST.TransactionSetIdentifierCode_01} ${part.ST.TransactionSetControlNumber_02}` : null),
     countSegments: (edi) => edi.split(/~|\n/).filter((s) => s.trim()).length,
 
     validateConfig: ({ snip_level, max_errors }) => ({ validate: { snip_level, max_errors } }),

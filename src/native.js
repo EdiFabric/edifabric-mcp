@@ -97,6 +97,22 @@ export class Engine {
         }
     }
 
+    /**
+     * Splits EDI text with ediFabric Native's splitter, one part at a time, so memory stays flat for large files.
+     * split is { segment_id, segment_depth, loop_id }: ST for transactions, or the first segment of a repeating loop.
+     * Yields the JSON of each transaction or loop, in file order, then the rest of the file: the interchanges with
+     * the arrays the parts came from left empty.
+     */
+    *split(edi, split) {
+        this.ensureLicensed();
+        try {
+            for (const { payload, isLast } of this.binding.iterSplit(edi, this.ParseMode.JSON, JSON.stringify({ split })))
+                yield { json: payload.toString('utf8'), isLast };
+        } catch (error) {
+            throw this.explain(error, edi);
+        }
+    }
+
     /** Builds EDI text from JSON. */
     build(json, postfix) {
         this.ensureLicensed();
@@ -214,6 +230,8 @@ export class Engine {
                     + `Use describe_spec to check the transaction and version. For a custom model, add it to the map file in ${this.format.mapVariable}.`, 'model_not_found');
             case 637:
                 return new EdiError(`${message}. ${this.format.invalidJsonHint}`, 'invalid_json');
+            case 622:
+                return new EdiError(`${message}. Set segment_id in the split config to ST, or to the first segment of a repeating loop.`, 'split_config');
             case 502:
                 return new EdiError(`${message}. Models are downloaded from EdiNation when they aren't in ${this.format.mapVariable}, so check the internet connection.`, 'no_connection');
             case 620:

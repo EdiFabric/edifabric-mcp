@@ -1,0 +1,32 @@
+{
+  "format": "x12",
+  "source": "837p.txt",
+  "split": {
+    "segment_id": "LX",
+    "segment_depth": 6,
+    "loop_id": "2400"
+  },
+  "envelope": "envelope.json",
+  "parts": [
+    {
+      "file": "part-000001.json",
+      "target": "/0/Groups/0/Transactions/0/Loop2000A/0/Loop2000B/0/Loop2000C/0/Loop2300/0/Loop2400",
+      "label": "LX_ServiceLineNumber 1"
+    },
+    {
+      "file": "part-000002.json",
+      "target": "/0/Groups/0/Transactions/0/Loop2000A/0/Loop2000B/0/Loop2000C/0/Loop2300/0/Loop2400",
+      "label": "LX_ServiceLineNumber 2"
+    },
+    {
+      "file": "part-000003.json",
+      "target": "/0/Groups/0/Transactions/0/Loop2000A/0/Loop2000B/0/Loop2000C/0/Loop2300/0/Loop2400",
+      "label": "LX_ServiceLineNumber 3"
+    },
+    {
+      "file": "part-000004.json",
+      "target": "/0/Groups/0/Transactions/0/Loop2000A/0/Loop2000B/0/Loop2000C/0/Loop2300/0/Loop2400",
+      "label": "LX_ServiceLineNumber 4"
+    }
+  ]
+}

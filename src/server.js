@@ -11,6 +11,7 @@ const INSTRUCTIONS = `Tools for EDI files, currently X12 and HIPAA, run locally 
 - To create EDI: describe_spec with output skeleton, fill in the JSON (describe_spec with segment gives each segment's elements and codes), build_edi, then validate_edi on the result.
 - To change EDI: parse_edi, edit the JSON, build_edi, then validate_edi.
 - To answer a trading partner: acknowledge_edi (999 for HIPAA, 997 otherwise).
+- To work on part of a file, such as some claims of an 837: split_edi with a splitter, edit or delete the JSON parts, then build_edi with the folder, then validate_edi.
 Paths must be inside the allowed folders; get_status lists them.`;
 
 // The title and icon MCP clients show for the server. The Cloud server, at https://mcp.edifabric.com/mcp, is

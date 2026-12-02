@@ -1,11 +1,12 @@
 {
   "name": "@edifabric/mcp",
   "version": "1.1.1",
-  "description": "MCP server for EDI, currently X12 and HIPAA: convert EDI to JSON and back, validate, and generate 997 and 999 acknowledgments, locally with ediFabric Native.",
+  "description": "MCP server and command line for EDI, currently X12 and HIPAA: convert EDI to JSON and back, validate, split and merge, and generate 997 and 999 acknowledgments, locally with ediFabric Native.",
   "mcpName": "com.edifabric/edifabric-mcp",
   "type": "module",
   "bin": {
-    "edifabric-mcp": "src/index.js"
+    "edifabric-mcp": "src/index.js",
+    "edifabric": "src/cli/index.js"
   },
   "main": "src/index.js",
   "files": [
@@ -41,7 +42,10 @@
     "850",
     "997",
     "999",
-    "edifabric"
+    "edifabric",
+    "cli",
+    "command-line",
+    "split"
   ],
   "license": "MIT",
   "author": "EdiFabric <support@edifabric.com>",

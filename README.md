@@ -2,6 +2,8 @@
 
 An [MCP](https://modelcontextprotocol.io) server for EDI, currently X12 and HIPAA. It lets AI assistants such as Claude, Cursor and GitHub Copilot convert EDI to JSON and back, validate files, and generate 997 and 999 acknowledgments, using [ediFabric Native](https://www.edifabric.com/docs/edifabric-native/introduction.html) on your own machine.
 
+The same operations also come as a command, `edifabric`, for terminals, scripts and CI pipelines; see [Command line](#command-line).
+
 This repository is the local server, **ediFabric EDI Toolkit**: your EDI files stay on your machine, as the server reads and writes them locally and returns summaries to the assistant rather than whole files. The same tools also run as a remote server with nothing to install, **ediFabric EDI Toolkit Cloud**; see [Cloud server](#cloud-server-no-install). [Use with AI assistants](https://www.edifabric.com/docs/edifabric-native/mcp-server.html) compares the two.
 
 ## Tools
@@ -11,8 +13,8 @@ This repository is the local server, **ediFabric EDI Toolkit**: your EDI files s
 | `parse_edi` | Converts an EDI file to JSON, saves it to a file, and summarizes the interchanges and transaction sets |
 | `validate_edi` | Validates an EDI file up to HIPAA SNIP level 4, and returns each error with the segment it is in |
 | `acknowledge_edi` | Saves a 999 or 997 for an X12 file, with a TA1 when the interchange asks for one |
-| `build_edi` | Converts EDI JSON to an EDI file |
-| `split_edi` | Saves each transaction set in a file as its own EDI file |
+| `build_edi` | Converts EDI JSON to an EDI file, or merges a folder of parts from `split_edi` back into one EDI file |
+| `split_edi` | Splits an EDI file by transaction set or by a repeating loop, such as the claims of an 837, into JSON parts. Without a splitter, it saves each transaction set as its own EDI file |
 | `describe_spec` | Describes a transaction set from the model the other tools use, standard or custom: its loops and segments with their JSON property names, or one segment's elements, types, lengths, codes and syntax rules. With `output: skeleton`, it makes JSON of the required parts to fill in for `build_edi` |
 | `get_status` | Shows the license and how it's checked, where models come from and the allowed folders |
 
@@ -24,6 +26,35 @@ Try asking:
 - "Generate a 999 for every file in the inbound folder."
 - "Convert po.edi to JSON, change the quantity on line 2 to 12, and build it back to X12."
 - "What does an 856 in 004010 look like? Create a sample one."
+- "Split claims.837 into one part per claim, remove the claims for patient Smith, and build the rest back into one file."
+
+## Split and merge
+
+`split_edi` uses ediFabric Native's splitter, which reads the file one part at a time, so memory stays flat for large files. Give it a splitter, `split`, with three values:
+
+| Value | What it is |
+|---|---|
+| `segment_id` | `ST` to split by transaction set, or the first segment of a repeating loop, such as `CLM` for the claims (loop 2300) of an 837 or `INS` for the members (loop 2000) of an 834 |
+| `segment_depth` | The depth of that segment in the file's structure, `0` for `ST`. A loop that can sit in more than one place has a depth for each: in an 837P, claims are at depth 4 under the subscriber (loop 2000B) and at depth 5 under a patient (loop 2000C) |
+| `loop_id` | The loop the segment starts, such as `2300` |
+
+The values are in [EdiNation](https://edination.edifabric.com/), the free X12 editor: load one of your files, select **Parse**, select the loop's first segment in the **Structure** tab, and copy its **Splitter**, which is the three values as JSON. For the service lines of an 837P with patients in loop 2000C, it's:
+
+```json
+{ "segment_id": "LX", "segment_depth": 6, "loop_id": "2400" }
+```
+
+The parts are saved in the output folder:
+
+| File | What it holds |
+|---|---|
+| `part-000001.json`, `part-000002.json`, ... | One transaction set or loop each, in file order, in the JSON of `parse_edi` |
+| `envelope.json` | The rest of the file: the interchanges, with the arrays the parts came from left empty |
+| `split.json` | The splitter, and for each part its file and where it goes back, as a JSON Pointer into `envelope.json` |
+
+Edit the parts, or delete the ones you don't want. Then give the folder to `build_edi` as `input_path`: it puts each part listed in `split.json` back where it came from, in that order, leaves out the parts whose files are gone, and sets the trailer counts (`SE01`, `GE01`, `IEA01`) to match the result. To add a part, copy one, change it, and add it to `split.json`. The merged file isn't validated, so run `validate_edi` on it.
+
+Without `split`, `split_edi` works as before: it saves each transaction set as its own EDI file, with the original envelopes and their counts set to 1.
 
 ## Cloud server (no install)
 
@@ -151,7 +182,64 @@ Gemini CLI (`~/.gemini/settings.json`), Windsurf (`~/.codeium/windsurf/mcp_confi
 
 Other MCP clients use the same command, `npx -y @edifabric/mcp`, and the same environment variables.
 
+## Command line
+
+The package also installs `edifabric`, a command with the same operations as the tools, for terminals, scripts and CI pipelines. It needs Node.js 18 or later, and uses the same ediFabric Native library, license and models as the server, configured the same way.
+
+```bash
+npm install -g @edifabric/mcp       # or run it without installing: npx -p @edifabric/mcp edifabric ...
+edifabric validate claims.837 --snip 4
+```
+
+| Command | What it does |
+|---|---|
+| `edifabric parse <files>` | Converts EDI to JSON, saved next to each file, or printed with `-o -` |
+| `edifabric validate <files>` | Validates EDI, up to HIPAA SNIP level 4 with `--snip 4`. `--report` prints `text`, `json`, `junit` or `sarif` |
+| `edifabric ack <files>` | Saves the 999, or the 997 with `--type 997`, and the TA1 when asked for |
+| `edifabric build <file or folder>` | Converts JSON to EDI, or merges a folder of parts from `split` |
+| `edifabric split <file>` | Splits by transaction set, or by a loop with `--split '<Splitter JSON>'` or `--segment CLM --depth 4 --loop 2300`, into JSON parts. `--edi` saves each transaction set as an EDI file instead |
+| `edifabric spec <transaction> <version>` | Describes a transaction, one segment with `--segment`, or prints a JSON skeleton with `--skeleton` |
+| `edifabric status` | Shows the license, where models come from and the native library |
+
+`edifabric help <command>` lists a command's options. Every command takes `--serial`, `--map` and `--offline` in place of the environment variables, and `--json` for the result as JSON. Arguments can be files, folders (`--recursive` for their subfolders), patterns such as `inbound/*.837`, or `-` for standard input.
+
+```bash
+# Split an 837P by claim (claims under the subscriber), drop some, and build the rest back into one file
+edifabric split claims.837 --split '{"segment_id":"CLM","segment_depth":4,"loop_id":"2300"}' -o claims
+edifabric build claims -o claims-out.837
+edifabric validate claims-out.837
+```
+
+The exit code tells scripts what happened:
+
+| Code | Meaning |
+|---|---|
+| 0 | Done, and every file is valid |
+| 1 | `validate` found errors, or `ack` rejected a transaction set |
+| 2 | Wrong command or options, or a splitter that matches nothing in the file |
+| 3 | A license problem: the serial, token, plan or quota |
+| 4 | No model for a transaction, or the spec wasn't found |
+| 5 | A file wasn't found, already exists (add `--force`) or is too large |
+| 6 | Anything else |
+
+### In CI pipelines
+
+`edifabric validate --report sarif` writes errors that GitHub code scanning and editors show at the file and line, and `--report junit` writes a test report for CI dashboards. Keep the serial in a secret, not in the pipeline file. Build machines are often new on every run, and each new machine takes one of the plan's machines for the day, so on Developer keep the token cache between runs by pointing `EDIFABRIC_TOKEN_CACHE` at a cached folder. On Enterprise, set `EDIFABRIC_TOKEN` to an offline token, which makes no license calls.
+
+```yaml
+# GitHub Actions
+- run: npx -y -p @edifabric/mcp edifabric validate edi/ --recursive --snip 4 --report sarif -o edi.sarif
+  env:
+    EDIFABRIC_SERIAL: ${{ secrets.EDIFABRIC_SERIAL }}
+- uses: github/codeql-action/upload-sarif@v3
+  if: always()
+  with:
+    sarif_file: edi.sarif
+```
+
 ## Configuration
+
+The server and the `edifabric` command read the same variables.
 
 | Variable | What it does |
 |---|---|
@@ -209,4 +297,4 @@ The tests need Node.js 22.9 or later, for `--env-file-if-exists`. They use the s
 
 ### Adding a format
 
-Each EDI format has a module in `src/formats`, with its own ediFabric Native library and bindings package. To add one, such as EDIFACT with `edifabric-edifact-tools`, write a module with the same members as `src/formats/x12/index.js` and register it in `src/formats/index.js`. The tools, licensing and models then work with it. Its library loads only when a file of that format is used, so the bindings package can be an optional dependency. `test/formats.test.js` shows a complete example with a stand-in library.
+Each EDI format has a module in `src/formats`, with its own ediFabric Native library and bindings package. To add one, such as EDIFACT with `edifabric-edifact-tools`, write a module with the same members as `src/formats/x12/index.js` and register it in `src/formats/index.js`. The tools, the command, licensing and models then work with it. Splitting uses Native's splitter through the format's library; `updateCounts`, `lineOf` and `describePart` are optional members that set the trailer counts after a merge, point SARIF reports at a line, and label split parts. Its library loads only when a file of that format is used, so the bindings package can be an optional dependency. `test/formats.test.js` shows a complete example with a stand-in library.

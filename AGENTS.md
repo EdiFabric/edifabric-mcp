@@ -7,11 +7,15 @@ Guidance for AI coding assistants that work in this repository. README.md covers
 `@edifabric/mcp`, an MCP server (Node.js 18+, ES modules) that gives AI assistants EDI tools: `parse_edi`,
 `validate_edi`, `acknowledge_edi`, `build_edi`, `split_edi`, `describe_spec` and `get_status`. It runs
 ediFabric Native locally through the `edifabric-x12` package, so EDI files stay on the user's machine; tools read
-and write files and return summaries rather than whole files.
+and write files and return summaries rather than whole files. The package also installs `edifabric`, a command with
+the same operations for terminals, scripts and CI.
 
 ## Layout
 
-- `src/index.js`: the server entry point (`bin: edifabric-mcp`).
+- `src/index.js`: the server entry point (`bin: edifabric-mcp`). `src/tools.js` defines the tools.
+- `src/cli/`: the `edifabric` command (`bin: edifabric`): `main.js` for the commands and exit codes, `reports.js` for JUnit and SARIF.
+- `src/operations.js`: the operations both use. The tools check paths against the allowed folders first; the command doesn't.
+- `src/parts.js`: splitting into JSON parts with Native's splitter, and merging a folder of parts back for `build_edi`.
 - `src/formats/`: one module per EDI format, registered in `src/formats/index.js`. X12 is `src/formats/x12/index.js`.
 - `test/`: Node test runner tests; `test/fixtures` holds the sample model.
 - `server.json`, `.claude-plugin/plugin.json` and `mcpb/manifest.json` carry the version; `npm version` syncs them.
@@ -26,7 +30,7 @@ and write files and return summaries rather than whole files.
 ## Rules
 
 - Keep tool names and input schemas stable: assistants and users' configs depend on them. Add optional inputs
-  instead of renaming or removing.
+  instead of renaming or removing. The same goes for the command's options and exit codes, which scripts depend on.
 - Licensing goes through `ensure_token` with `EDIFABRIC_SERIAL`, defaulting to the demo serial. Never log or return
   the serial in a tool result.
 - When the quota is used up (error 639), return a short message that tells the user to sign up free for Community

@@ -1,11 +1,9 @@
 // The MCP tools. They work on files, so EDI never has to pass through the conversation.
 // Everything specific to an EDI format is in its module, in formats/.
-import path from 'node:path';
 import { z } from 'zod';
 import { EdiError } from './errors.js';
-import { getEngine } from './native.js';
-import { allFormats, chooseFormat, chooseFormatForJson, getFormat } from './formats/index.js';
-import { besideInput, readText, writeText } from './files.js';
+import { allFormats } from './formats/index.js';
+import { acknowledgeFile, buildFile, describeSpec, parseFile, splitFile, status, validateFile } from './operations.js';
 
 const overwrite = z.boolean().default(false).describe('Replace the output file if it already exists.');
 
@@ -57,15 +55,12 @@ export function registerTools(server, folders) {
             overwrite,
         },
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-    }, handler(async ({ input_path, output_path, format, overwrite }) => {
-        const input = folders.resolve(input_path);
-        const edi = await readText(input);
-        const chosen = chooseFormat(format, edi);
-        const engine = getEngine(chosen);
-        const { json } = engine.parse(edi, engine.ParseMode.JSON);
-        const output = await writeText(folders.resolve(output_path || besideInput(input, '.json')), json, overwrite);
-        return { format: chosen.id, output_path: output, ...chosen.summarize(JSON.parse(json)) };
-    }));
+    }, handler(async ({ input_path, output_path, format, overwrite }) => parseFile({
+        input: folders.resolve(input_path),
+        output: output_path ? folders.resolve(output_path) : undefined,
+        format,
+        overwrite,
+    })));
 
     server.registerTool('validate_edi', {
         title: 'Validate EDI',
@@ -77,14 +72,7 @@ export function registerTools(server, folders) {
             ...validationOptions,
         },
         annotations: { readOnlyHint: true, openWorldHint: false },
-    }, handler(async ({ input_path, format, ...options }) => {
-        const input = folders.resolve(input_path);
-        const edi = await readText(input);
-        const chosen = chooseFormat(format, edi);
-        const engine = getEngine(chosen);
-        const { json, report } = engine.parse(edi, engine.ParseMode.JSON_VALIDATE, chosen.validateConfig(options));
-        return { format: chosen.id, ...chosen.describeErrors(report, edi), ...chosen.summarize(JSON.parse(json)) };
-    }));
+    }, handler(async ({ input_path, ...options }) => validateFile({ input: folders.resolve(input_path), ...options })));
 
     const ackFormats = formats.filter((f) => f.acknowledgment);
     server.registerTool('acknowledge_edi', {
@@ -102,77 +90,57 @@ export function registerTools(server, folders) {
             overwrite,
         },
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-    }, handler(async ({ input_path, output_path, format, ack_type, include_accepted, suppress_ta1, overwrite, ...options }) => {
-        const input = folders.resolve(input_path);
-        const edi = await readText(input);
-        const chosen = chooseFormat(format, edi);
-        const ack = chosen.acknowledgment;
-        if (!ack)
-            throw new EdiError(`Acknowledgments aren't available for ${chosen.name} yet.`, 'not_available');
-
-        const type = ack_type || ack.defaultType;
-        if (!ack.types.includes(type))
-            throw new EdiError(`${chosen.name} acknowledgments can be ${ack.types.join(' or ')}.`, 'not_available');
-
-        const engine = getEngine(chosen);
-        const config = { ...chosen.validateConfig(options), ...ack.config({ ack_type: type, include_accepted, suppress_ta1 }) };
-        const { report } = engine.parse(edi, engine.ParseMode.JSON_VALIDATE_ACK, config);
-        if (!report.ack)
-            throw new EdiError('No acknowledgment was generated. Set include_accepted to true to acknowledge a file without errors.', 'no_ack');
-
-        const output = await writeText(folders.resolve(output_path || besideInput(input, `.${type}`)), report.ack, overwrite);
-        return { format: chosen.id, output_path: output, ack_type: type, ...chosen.describeErrors(report, edi) };
-    }));
+    }, handler(async ({ input_path, output_path, ...options }) => acknowledgeFile({
+        input: folders.resolve(input_path),
+        output: output_path ? folders.resolve(output_path) : undefined,
+        ...options,
+    })));
 
     server.registerTool('build_edi', {
         title: 'Convert JSON to EDI',
         description: 'Converts EDI JSON, in the format parse_edi produces and describe_spec describes, to an EDI file. '
-            + 'The segments are written as they are in the JSON, including the trailer segments, whose counts must be correct. The result isn\'t validated.',
+            + 'The input can also be a folder of parts from split_edi: they are merged back into their interchange first, in the order of its split.json, '
+            + 'leaving out the parts that were deleted, and the trailer counts are set to match. '
+            + 'Otherwise the segments are written as they are in the JSON, including the trailer segments, whose counts must be correct. The result isn\'t validated.',
         inputSchema: {
-            input_path: z.string().describe('The JSON file: one interchange or an array of them.'),
+            input_path: z.string().describe('The JSON file, one interchange or an array of them, or a folder of parts from split_edi.'),
             output_path: z.string().describe('Where to save the EDI file.'),
             format: enumOf(ids).optional().describe('The EDI format. The default is to detect it from the JSON.'),
             line_breaks: z.boolean().default(true).describe('Put each segment on its own line.'),
+            update_counts: z.boolean().optional().describe('Set the trailer counts, such as SE01, GE01 and IEA01, to match the result. The default is true for a folder of parts and false for a file.'),
             overwrite,
         },
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-    }, handler(async ({ input_path, output_path, format, line_breaks, overwrite }) => {
-        const input = folders.resolve(input_path);
-        const json = await readText(input);
-        const chosen = chooseFormatForJson(format, json);
-        const edi = getEngine(chosen).build(json, line_breaks ? '\n' : null);
-        const output = await writeText(folders.resolve(output_path), edi, overwrite);
-        return { format: chosen.id, output_path: output, segment_count: chosen.countSegments(edi) };
-    }));
+    }, handler(async ({ input_path, output_path, ...options }) => buildFile({
+        input: folders.resolve(input_path),
+        output: folders.resolve(output_path),
+        ...options,
+    })));
 
     server.registerTool('split_edi', {
-        title: 'Split EDI into transactions',
-        description: 'Splits an EDI file into one file per transaction, such as one claim batch into separate files. '
-            + 'Each file keeps the original envelopes, with their counts set to 1.',
+        title: 'Split EDI into transactions or loops',
+        description: 'Splits an EDI file. Without split, it saves each transaction set as its own EDI file, keeping the original envelopes, with their counts set to 1. '
+            + 'With split, ediFabric Native splits the file by transaction set or by a repeating loop, such as the claims of an 837 or the members of an 834, '
+            + 'and saves each one as a JSON file, part-000001.json and on, in output_folder, with envelope.json for the rest of the file and split.json listing where each part goes back. '
+            + 'Edit or delete parts, then build_edi with the folder as input_path to get one EDI file back.',
         inputSchema: {
             input_path: z.string().describe('The EDI file to split.'),
             output_folder: z.string().optional().describe('Where to save the files. The default is a folder next to the input, named after it.'),
             format: formatOption,
+            split: z.object({
+                segment_id: z.string().describe('ST to split by transaction set, or the first segment of the repeating loop, such as CLM for the 2300 loop of an 837.'),
+                segment_depth: z.coerce.number().int().min(0).optional().describe('The depth of that segment in the file\'s structure. EdiNation shows it in the segment\'s Splitter. Not needed for ST, which is 0.'),
+                loop_id: z.string().nullable().optional().describe('The loop the segment starts, such as 2300. EdiNation shows it in the segment\'s Splitter.'),
+            }).optional().describe('The splitter, as EdiNation copies it from the Splitter of a segment: { segment_id, segment_depth, loop_id }. '
+                + 'For example { "segment_id": "CLM", "segment_depth": 4, "loop_id": "2300" } for the claims of an 837P under the subscriber (2000B); under a patient (2000C), they are at depth 5.'),
             overwrite,
         },
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-    }, handler(async ({ input_path, output_folder, format, overwrite }) => {
-        const input = folders.resolve(input_path);
-        const edi = await readText(input);
-        const chosen = chooseFormat(format, edi);
-        const engine = getEngine(chosen);
-        const interchanges = JSON.parse(engine.parse(edi, engine.ParseMode.JSON).json);
-        const folder = folders.resolve(output_folder || besideInput(input, '-split'));
-        const base = path.basename(input).replace(/\.[^.]+$/, '');
-
-        const files = [];
-        for (const part of chosen.splitTransactions(interchanges)) {
-            const name = `${base}-${part.type}-${part.control_number || files.length + 1}.${chosen.fileExtension}`;
-            const output = await writeText(path.join(folder, name), engine.build(JSON.stringify(part.json), '\n'), overwrite);
-            files.push({ path: folders.resolve(output), type: part.type, control_number: part.control_number });
-        }
-        return { format: chosen.id, file_count: files.length, files };
-    }));
+    }, handler(async ({ input_path, output_folder, ...options }) => splitFile({
+        input: folders.resolve(input_path),
+        output_folder: output_folder ? folders.resolve(output_folder) : undefined,
+        ...options,
+    })));
 
     server.registerTool('describe_spec', {
         title: 'Describe a transaction',
@@ -192,44 +160,15 @@ export function registerTools(server, folders) {
             overwrite,
         },
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    }, handler(async ({ transaction, version, format, segment, output, output_path, max_depth, overwrite }) => {
-        const chosen = getFormat(format);
-        const spec = chosen.spec;
-        const query = spec.modelQuery(transaction, version);
-        const engine = getEngine(chosen);
-        const { model, source } = await engine.model(query);
-        const described = spec.about(model, query, source);
-        // The name and page come from the public Spec Library, so not when online models are off.
-        const entry = engine.online ? await spec.libraryEntry(described.transaction, described.version) : {};
-        const header = { ...described, ...entry };
-
-        if (segment)
-            return { ...header, ...spec.segmentDetail(model, query, segment) };
-        if (output === 'skeleton') {
-            const json = spec.skeleton(model, query);
-            const note = 'Fill in the empty values, add the optional segments you need, then run build_edi and validate_edi. '
-                + 'Set the trailer counts, such as SE01, to match the result.';
-            if (!output_path)
-                return { ...header, skeleton: json, note };
-            const saved = await writeText(folders.resolve(output_path), JSON.stringify(json, null, 2), overwrite);
-            return { ...header, output_path: saved, note };
-        }
-        return { ...header, outline: spec.outline(model, query, max_depth) };
-    }));
+    }, handler(async ({ output_path, ...options }) => describeSpec({
+        ...options,
+        output_path: output_path ? folders.resolve(output_path) : undefined,
+    })));
 
     server.registerTool('get_status', {
         title: 'Check the ediFabric setup',
         description: 'Shows the license and how it\'s checked, where models come from and which folders the tools can use.',
         inputSchema: {},
         annotations: { readOnlyHint: true, openWorldHint: false },
-    }, handler(async () => ({
-        formats: allFormats().map((format) => {
-            try {
-                return getEngine(format).status();
-            } catch (error) {
-                return { format: format.id, problem: error.message };
-            }
-        }),
-        allowed_folders: folders.folders,
-    })));
+    }, handler(async () => ({ formats: status(), allowed_folders: folders.folders })));
 }
