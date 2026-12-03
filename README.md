@@ -28,6 +28,8 @@ Try asking:
 - "What does an 856 in 004010 look like? Create a sample one."
 - "Split claims.837 into one part per claim, remove the claims for patient Smith, and build the rest back into one file."
 
+To look before you install, the server's [listing on Glama](https://glama.ai/mcp/servers/EdiFabric/edifabric-mcp) shows its tools and quality score, and runs it in the [MCP Inspector](https://glama.ai/mcp/inspector) in your browser.
+
 ## Split and merge
 
 `split_edi` uses ediFabric Native's splitter, which reads the file one part at a time, so memory stays flat for large files. Give it a splitter, `split`, with three values:
@@ -72,7 +74,7 @@ When you sign in, the tools use one of your account's plans: Enterprise, Develop
 
 ## Install
 
-You need [Node.js](https://nodejs.org) 18 or later. The server runs on Windows x64, Linux x64 and arm64, and macOS on Apple silicon.
+You need [Node.js](https://nodejs.org) 18 or later. The server runs on Windows x64, Linux x64 and arm64, and macOS on Apple silicon. On Linux, ediFabric Native needs ICU, which most distributions have; slim container images may not, so install it there, such as `apt-get install -y libicu76` on Debian 13.
 
 Without `EDIFABRIC_SERIAL`, the server uses the free demo serial, which has a small daily quota and isn't for production. Use your own serial from [Your account](https://www.edifabric.com/docs/getting-started/your-account.html).
 

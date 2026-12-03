@@ -2,6 +2,10 @@
 
 The version is set in `package.json`; `npm version` copies it into `server.json`, the Claude Code and Cursor plugins, the Claude Desktop bundle and the Gemini CLI extension. See [RELEASING.md](RELEASING.md).
 
+## Unreleased
+
+- The README links the server's listing on Glama, and says that on Linux ediFabric Native needs ICU (`libicu`), which slim container images may leave out.
+
 ## 1.2.0
 
 - `split_edi` takes an optional splitter, `split` (`segment_id`, `segment_depth`, `loop_id`, as EdiNation copies it from a segment's Splitter), and then splits the file with ediFabric Native's splitter by transaction set or by a repeating loop, such as the claims of an 837. Each part is saved as JSON, `part-000001.json` and on, with `envelope.json` for the rest of the file and `split.json` listing where each part goes back. Without `split`, it saves each transaction set as its own EDI file, as before.
