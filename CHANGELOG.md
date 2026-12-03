@@ -6,6 +6,8 @@ The version is set in `package.json`; `npm version` copies it into `server.json`
 
 - The README links the server's listing on Glama, and says that on Linux ediFabric Native needs ICU (`libicu`), which slim container images may leave out.
 - `llms-install.md`, the steps an AI agent such as Cline follows to set up the server.
+- The `edifabric` command has its own npm package, [`edifabric`](https://www.npmjs.com/package/edifabric), in `packages/edifabric`, so `npx edifabric` runs it. It depends on `@edifabric/mcp` 1.x, so it needs a new version only when that range changes.
+- The README links the GitHub Action [ediFabric EDI Validate](https://github.com/EdiFabric/edi-validate-action), which runs `edifabric validate` in GitHub Actions.
 
 ## 1.2.0
 

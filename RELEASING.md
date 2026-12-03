@@ -122,3 +122,16 @@ To check a release without publishing anything, run the **Release** workflow by 
 - **The registry says the package isn't on npm**: npm can take a few minutes; rerun the `registry` job.
 - **The registry refuses the DNS login**: check the TXT record is on the apex with `nslookup -type=TXT edifabric.com`, and that there's only one `v=MCPv1` record.
 - **A version went out broken**: publish a new patch version. Use `npm deprecate @edifabric/mcp@<x.y.z> "<reason>"` for the bad one; the registry can't change a published version either.
+
+## The `edifabric` package
+
+`packages/edifabric` is the npm package `edifabric`, which installs only the `edifabric` command: its `bin.js` runs the command from `@edifabric/mcp`. It depends on `@edifabric/mcp` `^1.2.0`, so new 1.x releases reach it without publishing it again. Its version is its own, and it needs a new one only when that range or its README changes, such as for a 2.0.0 of `@edifabric/mcp`.
+
+It isn't scoped, so the `@edifabric` token and the release workflow don't publish it. Publish it by hand, as an owner of the package on npm:
+
+```bash
+cd packages/edifabric
+npm publish --access public
+```
+
+Then check `npx -y edifabric@latest status`.

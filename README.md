@@ -189,9 +189,10 @@ Other MCP clients use the same command, `npx -y @edifabric/mcp`, and the same en
 The package also installs `edifabric`, a command with the same operations as the tools, for terminals, scripts and CI pipelines. It needs Node.js 18 or later, and uses the same ediFabric Native library, license and models as the server, configured the same way.
 
 ```bash
-npm install -g @edifabric/mcp       # or run it without installing: npx -p @edifabric/mcp edifabric ...
-edifabric validate claims.837 --snip 4
+npx edifabric validate claims.837 --snip 4    # or install it: npm install -g edifabric
 ```
+
+The [`edifabric`](https://www.npmjs.com/package/edifabric) package on npm installs just this command, from `@edifabric/mcp`. `npm install -g @edifabric/mcp` installs it too, with the server.
 
 | Command | What it does |
 |---|---|
@@ -225,6 +226,8 @@ The exit code tells scripts what happened:
 | 6 | Anything else |
 
 ### In CI pipelines
+
+In GitHub Actions, the [ediFabric EDI Validate](https://github.com/EdiFabric/edi-validate-action) action runs `edifabric validate` and shows each error on its line of the file, in pull requests and the job summary.
 
 `edifabric validate --report sarif` writes errors that GitHub code scanning and editors show at the file and line, and `--report junit` writes a test report for CI dashboards. Keep the serial in a secret, not in the pipeline file. Build machines are often new on every run, and each new machine takes one of the plan's machines for the day, so on Developer keep the token cache between runs by pointing `EDIFABRIC_TOKEN_CACHE` at a cached folder. On Enterprise, set `EDIFABRIC_TOKEN` to an offline token, which makes no license calls.
 

@@ -1,0 +1,48 @@
+{
+  "name": "edifabric",
+  "version": "1.0.0",
+  "description": "The edifabric command for EDI, currently X12 and HIPAA: validate up to HIPAA SNIP level 4 with JUnit and SARIF reports, convert EDI to JSON and back, split and merge, and generate 997 and 999 acknowledgments, locally with ediFabric Native.",
+  "type": "module",
+  "bin": {
+    "edifabric": "bin.js"
+  },
+  "files": [
+    "bin.js",
+    "README.md",
+    "LICENSE.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@edifabric/mcp": "^1.2.0"
+  },
+  "keywords": [
+    "edi",
+    "x12",
+    "hipaa",
+    "837",
+    "835",
+    "850",
+    "997",
+    "999",
+    "snip",
+    "validate",
+    "validator",
+    "edi-to-json",
+    "sarif",
+    "junit",
+    "edifabric",
+    "cli",
+    "command-line"
+  ],
+  "license": "MIT",
+  "author": "EdiFabric <support@edifabric.com>",
+  "homepage": "https://github.com/EdiFabric/edifabric-mcp#command-line",
+  "bugs": "https://github.com/EdiFabric/edifabric-mcp/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/EdiFabric/edifabric-mcp.git",
+    "directory": "packages/edifabric"
+  }
+}
