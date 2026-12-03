@@ -10,4 +10,4 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ## ediFabric Native
 
-This license covers the MCP server only. ediFabric Native, including the native libraries installed with the `edifabric-x12` package, is licensed under the ediFabric End User License Agreement: https://www.edifabric.com/files/eula.pdf
+This license covers this package only. ediFabric Native, including the native libraries installed with the `edifabric-x12` package, is licensed under the ediFabric End User License Agreement: https://www.edifabric.com/files/eula.pdf
