@@ -5,6 +5,7 @@ The version is set in `package.json`; `npm version` copies it into `server.json`
 ## Unreleased
 
 - The README links the server's listing on Glama, and says that on Linux ediFabric Native needs ICU (`libicu`), which slim container images may leave out.
+- `llms-install.md`, the steps an AI agent such as Cline follows to set up the server.
 
 ## 1.2.0
 
