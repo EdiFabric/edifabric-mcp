@@ -25,7 +25,9 @@ function supportedNames() {
     return allFormats().map((f) => f.name).join(', ');
 }
 
-function start(text) {
+// The start of the EDI, enough to tell its format. A buffer is a file too large to read as text.
+function start(edi) {
+    const text = Buffer.isBuffer(edi) ? edi.toString('utf8', 0, Math.min(edi.length, 4096)) : edi;
     return text.replace(/^﻿/, '').trimStart();
 }
 

@@ -1,4 +1,5 @@
 // Short descriptions of parse results, so the assistant gets what it needs without the whole file.
+import { segmentsAt } from './scan.js';
 
 const MAX_ERRORS_SHOWN = 50;
 
@@ -40,10 +41,14 @@ export function countTransactions(interchanges) {
 
 /** The validation errors, each with the text of the segment it refers to. */
 export function describeErrors(report, edi) {
-    const segments = segmentsOf(edi);
-    const errors = (report.errors || []).slice(0, MAX_ERRORS_SHOWN).map((error) => ({
+    const shown = (report.errors || []).slice(0, MAX_ERRORS_SHOWN);
+    // A buffer is a file too large to hold as text, so only the segments with errors are read from it.
+    const segmentAt = Buffer.isBuffer(edi)
+        ? ((found) => (position) => found.get(position))(segmentsAt(edi, shown.map((e) => e.index)))
+        : ((segments) => (position) => segments[position - 1])(segmentsOf(edi));
+    const errors = shown.map((error) => ({
         segment_position: error.index,
-        segment: segments[error.index - 1] ?? null,
+        segment: segmentAt(error.index) ?? null,
         element_position: error.element_index || null,
         component_position: error.composite_index || null,
         repetition: error.repetition_index || null,

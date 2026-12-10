@@ -58,7 +58,8 @@ export function sarifReport(results, formatOf) {
         for (const error of r.errors || []) {
             const ruleId = `edi/${error.code ?? 'error'}`;
             rules.set(ruleId, error.message);
-            const line = r.edi && format?.lineOf ? format.lineOf(r.edi, error.segment_position) : 1;
+            // validate sets each error's line, so the file's text isn't kept for the report.
+            const line = error.line ?? (r.edi && format?.lineOf ? format.lineOf(r.edi, error.segment_position) : 1);
             sarifResults.push({ ruleId, level: 'error', message: { text: `${error.message}${error.segment ? ` (${error.segment})` : ''}` }, locations: [location(uri, line)] });
         }
     }

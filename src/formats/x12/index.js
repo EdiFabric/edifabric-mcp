@@ -2,6 +2,7 @@
 import { createRequire } from 'node:module';
 import { countTransactions, describeErrors, summarizeInterchanges } from './summary.js';
 import { about, libraryEntry, modelQuery, outline, segmentDetail, skeleton } from './spec.js';
+import { countingSegments, linesAt, summarizeRaw, transactionsInBuffer } from './scan.js';
 
 const require = createRequire(import.meta.url);
 
@@ -135,11 +136,15 @@ export default {
     fileExtension: 'edi',
 
     describeTransactions(edi) {
-        const found = edi ? transactionsIn(edi) : [];
+        const found = !edi ? [] : Buffer.isBuffer(edi) ? transactionsInBuffer(edi) : transactionsIn(edi);
         return found.length ? ` The file has ${found.join(', ')}.` : '';
     },
 
     summarize: (interchanges) => ({ transaction_count: countTransactions(interchanges), interchanges: summarizeInterchanges(interchanges) }),
+    // The same from the EDI's envelopes, for files too large to parse into memory, without each transaction's model.
+    summarizeRaw,
+    linesAt,
+    countingSegments,
     describeErrors,
     splitTransactions,
     updateCounts,

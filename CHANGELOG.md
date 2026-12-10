@@ -2,7 +2,15 @@
 
 The version is set in `package.json`; `npm version` copies it into `server.json`, the Claude Code and Cursor plugins, the Claude Desktop bundle and the Gemini CLI extension. See [RELEASING.md](RELEASING.md).
 
-## 1.3.0
+## 1.4.0
+
+Changes to the `edifabric` command. The tools are unchanged.
+
+- Large files: the command reads files of up to 2 GB, the most ediFabric Native reads at once, instead of 50 MB, and streams files over 50 MB, or any file with `--stream`. `parse` writes the JSON as it's made, `validate` and `ack` keep only the report, and `build` writes the EDI a segment at a time, setting the trailer counts as it goes with `--update-counts`. `split` splits such a file a part at a time. Standard input is read as bytes, with the same limit.
+- `--jobs <n>` (`-j`) for `parse`, `validate` and `ack` works on that many files at once, in worker threads, which ediFabric Native 2.0.0 allows. Results keep the order of the files.
+- `parse --typed-numbers`, and `build --models` and `build --model <name>`, as `typed_numbers`, `use_models` and `model` in the tools.
+- `--model-path <file>` for `parse`, `validate`, `ack`, `build` and `split`, a custom model's JSON, as `model_path` in the tools. It's added to ediFabric Native once for the command. An invalid model exits with 4.
+- `validate --report sarif` no longer keeps each file's text to find the line of each error.
 
 - Uses `edifabric-x12` 2.0.0, with ediFabric Native 2.0.0. The online models now carry the rules of the HIPAA implementation guides, so `validate_edi`, `parse_edi`, `acknowledge_edi` and the `edifabric` command check them too, such as the patterns of a provider's NPI and ZIP code in an 837P. A file that passed before can now report errors, such as "Implementation pattern match failure" for a billing provider whose ZIP code has five digits instead of nine. The tools' arguments and output are unchanged.
 - `parse_edi` takes `typed_numbers`, which writes the R and Nn data elements, such as amounts and quantities, as JSON numbers instead of strings, with an Nn's implied decimals: `10050` in an N2 is `100.50`.

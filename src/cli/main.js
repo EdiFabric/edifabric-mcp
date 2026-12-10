@@ -5,10 +5,13 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { createRequire } from 'node:module';
 import { EdiError } from '../errors.js';
-import { allFormats } from '../formats/index.js';
-import { writeText } from '../files.js';
-import { acknowledgeFile, buildFile, describeSpec, parseFile, splitFile, status, validateFile } from '../operations.js';
+import { allFormats, getFormat } from '../formats/index.js';
+import { readText, writeText } from '../files.js';
+import { getEngine } from '../native.js';
+import { buildFile, describeSpec, splitFile, status } from '../operations.js';
+import { STREAM_FROM_BYTES, buildStreamed, readBuffer, sizeOf } from '../streaming.js';
 import { junitReport, sarifReport, textErrors } from './reports.js';
+import { UsageError, loadSource, outputPath, runAll, toInteger, validationOptions, writer } from './tasks.js';
 
 const { version } = createRequire(import.meta.url)('../../package.json');
 
@@ -24,7 +27,7 @@ export const EXIT = {
 };
 
 const LICENSE_CODES = ['license', 'license_version', 'license_expired', 'license_machines', 'license_server_unreachable', 'quota', 'rate', 'no_connection'];
-const MODEL_CODES = ['model_not_found', 'spec_not_found'];
+const MODEL_CODES = ['model_not_found', 'spec_not_found', 'invalid_model'];
 const FILE_CODES = ['not_found', 'exists', 'too_large', 'path'];
 const USAGE_CODES = ['split_config', 'split_no_match'];
 
@@ -38,37 +41,49 @@ const COMMON = {
     help: { type: 'boolean', short: 'h' },
 };
 
+// For the commands that read EDI or build it.
+const MODEL_PATH = { 'model-path': { type: 'string' } };
+const STREAM = { stream: { type: 'boolean' } };
+const JOBS = { jobs: { type: 'string', short: 'j' } };
+
 const COMMANDS = {
     parse: {
         summary: 'Convert EDI files to JSON',
-        usage: 'edifabric parse <file|folder|->... [-o <file|->] [--recursive]',
-        options: { output: { type: 'string', short: 'o' }, recursive: { type: 'boolean', short: 'r' } },
+        usage: 'edifabric parse <file|folder|->... [-o <file|->] [--typed-numbers] [--recursive] [--jobs <n>]',
+        options: {
+            output: { type: 'string', short: 'o' }, recursive: { type: 'boolean', short: 'r' }, 'typed-numbers': { type: 'boolean' },
+            ...MODEL_PATH, ...STREAM, ...JOBS,
+        },
         run: runParse,
     },
     validate: {
         summary: 'Validate EDI files, up to a HIPAA SNIP level',
-        usage: 'edifabric validate <file|folder|->... [--snip 1-4] [--max-errors <n>] [--report text|json|junit|sarif] [-o <report file>] [--recursive]',
+        usage: 'edifabric validate <file|folder|->... [--snip 1-4] [--max-errors <n>] [--report text|json|junit|sarif] [-o <report file>] [--recursive] [--jobs <n>]',
         options: {
             snip: { type: 'string' }, 'max-errors': { type: 'string' }, report: { type: 'string' },
             output: { type: 'string', short: 'o' }, recursive: { type: 'boolean', short: 'r' },
+            ...MODEL_PATH, ...STREAM, ...JOBS,
         },
         run: runValidate,
     },
     ack: {
         summary: 'Generate the 999 or 997 (and TA1) for EDI files',
-        usage: 'edifabric ack <file|folder|->... [--type 999|997] [--rejected-only] [--no-ta1] [--snip 1-4] [-o <file|->]',
+        usage: 'edifabric ack <file|folder|->... [--type 999|997] [--rejected-only] [--no-ta1] [--snip 1-4] [-o <file|->] [--jobs <n>]',
         options: {
             type: { type: 'string' }, 'rejected-only': { type: 'boolean' }, 'no-ta1': { type: 'boolean' },
             snip: { type: 'string' }, 'max-errors': { type: 'string' }, output: { type: 'string', short: 'o' }, recursive: { type: 'boolean', short: 'r' },
+            ...MODEL_PATH, ...STREAM, ...JOBS,
         },
         run: runAck,
     },
     build: {
         summary: 'Convert JSON, or a folder of split parts, to EDI',
-        usage: 'edifabric build <json file|split folder|-> [-o <file|->] [--single-line] [--update-counts|--keep-counts]',
+        usage: 'edifabric build <json file|split folder|-> [-o <file|->] [--single-line] [--update-counts|--keep-counts] [--models] [--model <name>]',
         options: {
             output: { type: 'string', short: 'o' }, 'single-line': { type: 'boolean' },
             'update-counts': { type: 'boolean' }, 'keep-counts': { type: 'boolean' },
+            models: { type: 'boolean' }, model: { type: 'string' },
+            ...MODEL_PATH, ...STREAM,
         },
         run: runBuild,
     },
@@ -78,6 +93,7 @@ const COMMANDS = {
         options: {
             output: { type: 'string', short: 'o' }, split: { type: 'string' }, segment: { type: 'string' },
             depth: { type: 'string' }, loop: { type: 'string' }, edi: { type: 'boolean' },
+            ...MODEL_PATH,
         },
         run: runSplit,
     },
@@ -129,6 +145,7 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
     applySettings(args.values, io);
     let code;
     try {
+        await addModel(args.values);
         code = await spec.run(args.values, args.positionals, io);
     } catch (error) {
         code = fail(command, error, io);
@@ -146,6 +163,15 @@ function applySettings(values, io) {
         io.env.EDIFABRIC_MAP = path.resolve(values.map);
     if (values.offline)
         io.env.EDIFABRIC_OFFLINE = 'true';
+}
+
+// --model-path adds a custom model to ediFabric Native once, for the whole command. Native shares it with the
+// worker threads of --jobs, and uses it before the map and the online models.
+async function addModel(values) {
+    if (!values['model-path'])
+        return;
+    const format = values.format ? getFormat(values.format) : allFormats()[0];
+    getEngine(format).addModel(await readText(path.resolve(values['model-path'])));
 }
 
 function fail(command, error, io) {
@@ -172,8 +198,6 @@ function exitCodeFor(error) {
     return EXIT.failed;
 }
 
-class UsageError extends Error {}
-
 // ---------------------------------------------------------------------------------------------------------------
 // Commands
 
@@ -183,17 +207,13 @@ async function runParse(values, positionals, io) {
         throw new UsageError('-o takes one input. Without it, each JSON is saved next to its file.');
 
     const results = [];
-    for (const input of inputs) {
-        const source = await readInput(input, io);
-        const result = await parseFile({
-            input: source.path, edi: source.text, format: values.format, overwrite: values.force,
-            output: values.output ? outputPath(values.output) : (source.stdin ? '-' : undefined),
-            write: writer(io),
-        });
-        results.push({ input: source.label, ...result });
+    await runAll('parse', inputs, values, io, ({ label, result, error }) => {
+        if (error)
+            throw error;
+        results.push({ input: label, ...result });
         if (!values.json && result.output_path !== '-')
-            io.stdout.write(`${source.label} -> ${result.output_path} (${plural(result.transaction_count, 'transaction set')})\n`);
-    }
+            io.stdout.write(`${label} -> ${result.output_path} (${plural(result.transaction_count, 'transaction set')})\n`);
+    });
     if (values.json)
         writeJson(io, results.length === 1 ? results[0] : results);
     return EXIT.ok;
@@ -205,25 +225,23 @@ async function runValidate(values, positionals, io) {
     if (!['text', 'json', 'junit', 'sarif'].includes(report))
         throw new UsageError('--report is text, json, junit or sarif.');
 
+    validationOptions(values);
     const results = [];
-    for (const input of inputs) {
-        const source = await readInput(input, io);
-        try {
-            const edi = source.text ?? await fs.readFile(source.path, 'utf8').catch(() => undefined);
-            const result = await validateFile({ input: source.path, edi, format: values.format, ...validationOptions(values) });
-            // SARIF needs the text, to point each error at the line its segment is on.
-            results.push({ file: source.label, edi, ...result });
-        } catch (error) {
-            // One file that can't be read doesn't stop the rest, as in a pipeline over a folder.
-            if (!(error instanceof EdiError) || inputs.length === 1)
-                throw error;
-            results.push({ file: source.label, valid: false, error: error.message, error_count: 1, errors: [] });
+    // SARIF points each error at the line its segment is on.
+    await runAll('validate', inputs, values, io, ({ label, result, error }) => {
+        if (!error) {
+            results.push({ file: label, ...result });
+            return;
         }
-    }
+        // One file that can't be read doesn't stop the rest, as in a pipeline over a folder.
+        if (!(error instanceof EdiError) || inputs.length === 1)
+            throw error;
+        results.push({ file: label, valid: false, error: error.message, error_count: 1, errors: [] });
+    }, { lines: report === 'sarif' });
 
     const text = {
         text: () => results.map((r) => textErrors(r)).join(''),
-        json: () => `${JSON.stringify(results.map(({ edi, ...r }) => r), null, 2)}\n`,
+        json: () => `${JSON.stringify(results, null, 2)}\n`,
         junit: () => junitReport(results),
         sarif: () => sarifReport(results, (r) => allFormats().find((f) => f.id === r.format)),
     }[report]();
@@ -241,20 +259,15 @@ async function runAck(values, positionals, io) {
     if (inputs.length > 1 && values.output)
         throw new UsageError('-o takes one input. Without it, each acknowledgment is saved next to its file.');
 
+    validationOptions(values);
     const results = [];
-    for (const input of inputs) {
-        const source = await readInput(input, io);
-        const result = await acknowledgeFile({
-            input: source.path, edi: source.text, format: values.format, ack_type: values.type,
-            include_accepted: !values['rejected-only'], suppress_ta1: Boolean(values['no-ta1']),
-            ...validationOptions(values), overwrite: values.force,
-            output: values.output ? outputPath(values.output) : (source.stdin ? '-' : undefined),
-            write: writer(io),
-        });
-        results.push({ input: source.label, ...result });
+    await runAll('ack', inputs, values, io, ({ label, result, error }) => {
+        if (error)
+            throw error;
+        results.push({ input: label, ...result });
         if (!values.json && result.output_path !== '-')
-            io.stdout.write(`${source.label} -> ${result.output_path} (${result.ack_type}, ${result.valid ? 'accepted' : `${result.error_count} errors`})\n`);
-    }
+            io.stdout.write(`${label} -> ${result.output_path} (${result.ack_type}, ${result.valid ? 'accepted' : `${result.error_count} errors`})\n`);
+    });
     if (values.json)
         writeJson(io, results.length === 1 ? results[0] : results);
     return results.every((r) => r.valid) ? EXIT.ok : EXIT.invalid;
@@ -265,14 +278,30 @@ async function runBuild(values, positionals, io) {
     if (values['update-counts'] && values['keep-counts'])
         throw new UsageError('Use --update-counts or --keep-counts, not both.');
 
-    const source = input === '-' ? await readInput(input, io) : { path: path.resolve(input) };
-    const result = await buildFile({
-        input: source.path, json: source.text, format: values.format, overwrite: values.force,
+    const full = input === '-' ? '-' : path.resolve(input);
+    const folder = full !== '-' && (await fs.stat(full).catch(() => null))?.isDirectory();
+    if (folder && values.stream)
+        throw new UsageError('--stream builds a JSON file. A folder of parts is merged in memory.');
+    const source = full === '-'
+        ? await loadSource('-', values, io.stdin)
+        : { path: full, streamed: !folder && (Boolean(values.stream) || await sizeOf(full) > STREAM_FROM_BYTES) };
+    const options = {
+        input: source.path, format: values.format, overwrite: values.force,
         line_breaks: !values['single-line'],
-        update_counts: values['update-counts'] ? true : values['keep-counts'] ? false : undefined,
+        // A custom model from --model-path is built by, as build_edi does with model_path.
+        use_models: Boolean(values.models || values['model-path']), model: values.model,
         output: values.output ? outputPath(values.output) : (source.stdin ? '-' : undefined),
-        write: writer(io),
-    });
+    };
+    const result = source.streamed
+        ? await buildStreamed({
+            ...options, json: source.buffer ?? await readBuffer(source.path), stdout: io.stdout,
+            update_counts: Boolean(values['update-counts']),
+        })
+        : await buildFile({
+            ...options, json: source.text,
+            update_counts: values['update-counts'] ? true : values['keep-counts'] ? false : undefined,
+            write: writer(io),
+        });
     if (values.json)
         writeJson(io, result);
     else if (result.output_path !== '-') {
@@ -289,8 +318,13 @@ async function runBuild(values, positionals, io) {
 async function runSplit(values, positionals, io) {
     const [input] = requireInputs(positionals, 1, 'an EDI file');
     const split = splitOption(values);
+    const full = path.resolve(input);
+    // A large file is read into a buffer, which Native splits a part at a time.
+    const large = await sizeOf(full) > STREAM_FROM_BYTES;
+    if (large && !split)
+        throw new UsageError('--edi reads the whole file into memory. Split a file this large with a splitter, into JSON parts.');
     const result = await splitFile({
-        input: path.resolve(input), format: values.format, split, overwrite: values.force,
+        input: full, edi: large ? await readBuffer(full) : undefined, format: values.format, split, overwrite: values.force,
         output_folder: values.output ? path.resolve(values.output) : undefined,
     });
     if (values.json)
@@ -331,13 +365,6 @@ async function runStatus(values, positionals, io) {
 // ---------------------------------------------------------------------------------------------------------------
 // Helpers
 
-function validationOptions(values) {
-    return {
-        ...(values.snip ? { snip_level: toInteger(values.snip, '--snip', 1, 4) } : {}),
-        ...(values['max-errors'] ? { max_errors: toInteger(values['max-errors'], '--max-errors', 1, 1000) } : {}),
-    };
-}
-
 // The splitter from --split '{...}', as EdiNation copies it, or from --segment, --depth and --loop. --edi keeps the
 // split by transaction set into EDI files. Without any, the file is split by transaction set into JSON parts.
 function splitOption(values) {
@@ -364,13 +391,6 @@ function splitOption(values) {
 
 function describeSplit(split) {
     return split.segment_id === 'ST' ? 'transaction set' : `${split.segment_id}${split.loop_id ? ` (loop ${split.loop_id})` : ''}`;
-}
-
-function toInteger(value, name, min, max) {
-    const number = Number(value);
-    if (!Number.isInteger(number) || number < min || number > max)
-        throw new UsageError(`${name} must be a whole number from ${min} to ${max}.`);
-    return number;
 }
 
 function requireInputs(positionals, count, what) {
@@ -428,31 +448,6 @@ async function filesIn(folder, recursive) {
     return files;
 }
 
-async function readInput(input, io) {
-    if (input !== '-')
-        return { path: input, label: path.relative(process.cwd(), input) || input };
-
-    const chunks = [];
-    for await (const chunk of io.stdin)
-        chunks.push(Buffer.from(chunk));
-    return { path: 'stdin', text: Buffer.concat(chunks).toString('utf8'), label: '-', stdin: true };
-}
-
-function outputPath(value) {
-    return value === '-' ? '-' : path.resolve(value);
-}
-
-// Writes a file, or standard output for -.
-function writer(io) {
-    return async (target, text, overwrite) => {
-        if (target === '-') {
-            io.stdout.write(text.endsWith('\n') ? text : `${text}\n`);
-            return '-';
-        }
-        return writeText(target, text, overwrite);
-    };
-}
-
 export function plural(count, noun) {
     return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
@@ -477,6 +472,13 @@ Options for every command:
   --json              Print the result as JSON.
   -f, --force         Replace output files that exist.
 
+For parse, validate, ack, build and split:
+  --model-path <file> A custom model's JSON, as EdiNation exports it, used before the map and the online models.
+  --stream            Stream as a large file is. Files over 50 MB are streamed anyway: parse writes its JSON as it's
+                      made, validate and ack keep only the report, and build writes a segment at a time. Not for
+                      split, or for build of a folder. The largest file ediFabric Native reads is 2 GB.
+  -j, --jobs <n>      Work on this many files at once, for parse, validate and ack. Results keep the input order.
+
 Exit codes: 0 done, 1 invalid EDI, 2 usage, 3 license, 4 no model, 5 file, 6 other.
 Run edifabric help <command> for a command's options.
 `;
@@ -487,7 +489,9 @@ function commandHelp(name, spec) {
 }
 
 const HELP_DETAILS = {
-    parse: 'Saves each file\'s JSON next to it, with .json added, or to -o. Use - to read standard input, and -o - to print the JSON.\n',
+    parse: `Saves each file's JSON next to it, with .json added, or to -o. Use - to read standard input, and -o - to print the JSON.
+  --typed-numbers     Write numbers as JSON numbers, not strings. Build the JSON back with build --models.
+`,
     validate: `Validates each file, and exits with 1 if any has errors.
   --snip <1-4>        HIPAA SNIP level: 1 syntax, 2 limits and codes (default), 3 balancing, 4 situational rules.
   --max-errors <n>    Stop after this many errors in a file. The default is 100.
@@ -506,6 +510,9 @@ from, in the order of its split.json, leaving out deleted parts, and the trailer
   --single-line       Don't put each segment on its own line.
   --update-counts     Set SE01, GE01 and IEA01 to match the result. The default for a folder.
   --keep-counts       Write the counts as they are in the JSON. The default for a file.
+  --models            Build by the models, so numbers can be JSON numbers, as parse --typed-numbers writes them.
+                      With --model-path, it builds by that model.
+  --model <name>      Build by the model with this name, from the map or --model-path, found as transaction:name.
 `,
     split: `Splits a file with ediFabric Native by transaction set or by a repeating loop, such as the claims of an 837 or
 the members of an 834, into a folder of JSON parts: part-000001.json and on, envelope.json with the rest of the file,
@@ -516,7 +523,8 @@ and split.json with where each part goes back. Edit or delete parts, then run bu
   --depth <n>         its depth,
   --loop <id>         and its loop, such as 2300.
   --edi               Split by transaction set into EDI files instead, each with its own envelopes.
-Without a splitter, the file is split by transaction set into JSON parts.
+Without a splitter, the file is split by transaction set into JSON parts. A file over 50 MB is split a part at a time,
+so --edi, which needs the whole file as text, isn't available for it.
 `,
     spec: `Prints the outline of a transaction's model: its loops and segments, with the JSON property names.
   --segment <id>      One segment's elements, types, lengths, codes and rules.

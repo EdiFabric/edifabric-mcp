@@ -124,6 +124,52 @@ export class Engine {
     }
 
     /**
+     * Parses EDI, giving the output to sink in blocks as Native makes it, so the JSON is never held in memory: a file
+     * descriptor, or a function given each block. Returns the bytes written and where the report starts (Native 2.0.0).
+     */
+    parseStream(edi, sink, mode, config) {
+        this.ensureLicensed();
+        try {
+            return this.binding.parseStream(edi, sink, mode, config ? JSON.stringify(config) : null);
+        } catch (error) {
+            throw this.explain(error, edi);
+        }
+    }
+
+    /**
+     * Builds EDI from JSON a segment at a time, in a merge session (Native 2.0.0), so the EDI is never held in memory.
+     * Yields each segment's text with its terminator. With models, or a model, it builds by them, as build does.
+     */
+    *merge(json, { models = false, model } = {}) {
+        this.ensureLicensed();
+        const byModels = models || Boolean(model);
+        const open = () => (byModels ? this.binding.openMergeWithModels(json, model || null) : this.binding.openMerge(json));
+        let session;
+        try {
+            session = open();
+            for (const segment of session)
+                yield segment.toString('utf8');
+        } catch (error) {
+            // As build does, with one more: a session opened with a model that isn't there fails on its first
+            // segment with 611, and the reason is in the log too.
+            if (byModels && (error.code === 637 || error.code === 501 || error.code === 611)) {
+                error.reason = this.reasonFromLog(() => {
+                    const again = open();
+                    try {
+                        for (const segment of again)
+                            void segment;
+                    } finally {
+                        again.close();
+                    }
+                });
+            }
+            throw this.explain(error);
+        } finally {
+            session?.close();
+        }
+    }
+
+    /**
      * Splits EDI text with ediFabric Native's splitter, one part at a time, so memory stays flat for large files.
      * split is { segment_id, segment_depth, loop_id }: ST for transactions, or the first segment of a repeating loop.
      * Yields the JSON of each transaction or loop, in file order, then the rest of the file: the interchanges with

@@ -202,15 +202,15 @@ The [`edifabric`](https://www.npmjs.com/package/edifabric) package on npm instal
 
 | Command | What it does |
 |---|---|
-| `edifabric parse <files>` | Converts EDI to JSON, saved next to each file, or printed with `-o -` |
+| `edifabric parse <files>` | Converts EDI to JSON, saved next to each file, or printed with `-o -`. `--typed-numbers` writes amounts and quantities as JSON numbers |
 | `edifabric validate <files>` | Validates EDI, up to HIPAA SNIP level 4 with `--snip 4`. `--report` prints `text`, `json`, `junit` or `sarif` |
 | `edifabric ack <files>` | Saves the 999, or the 997 with `--type 997`, and the TA1 when asked for |
-| `edifabric build <file or folder>` | Converts JSON to EDI, or merges a folder of parts from `split` |
+| `edifabric build <file or folder>` | Converts JSON to EDI, or merges a folder of parts from `split`. `--models` builds by the models, as typed numbers need, and `--model <name>` by one model |
 | `edifabric split <file>` | Splits by transaction set, or by a loop with `--split '<Splitter JSON>'` or `--segment CLM --depth 4 --loop 2300`, into JSON parts. `--edi` saves each transaction set as an EDI file instead |
 | `edifabric spec <transaction> <version>` | Describes a transaction, one segment with `--segment`, or prints a JSON skeleton with `--skeleton` |
 | `edifabric status` | Shows the license, where models come from and the native library |
 
-`edifabric help <command>` lists a command's options. Every command takes `--serial`, `--map` and `--offline` in place of the environment variables, and `--json` for the result as JSON. Arguments can be files, folders (`--recursive` for their subfolders), patterns such as `inbound/*.837`, or `-` for standard input.
+`edifabric help <command>` lists a command's options. Every command takes `--serial`, `--map` and `--offline` in place of the environment variables, and `--json` for the result as JSON. `parse`, `validate`, `ack`, `build` and `split` take `--model-path <file>`, a custom model's JSON, such as a trading partner's implementation guide, used before the map and the online models. Arguments can be files, folders (`--recursive` for their subfolders), patterns such as `inbound/*.837`, or `-` for standard input.
 
 ```bash
 # Split an 837P by claim (claims under the subscriber), drop some, and build the rest back into one file
@@ -230,6 +230,23 @@ The exit code tells scripts what happened:
 | 4 | No model for a transaction, or the spec wasn't found |
 | 5 | A file wasn't found, already exists (add `--force`) or is too large |
 | 6 | Anything else |
+
+### Large files and many files
+
+The tools read files of up to 50 MB. The command reads files of up to 2 GB, the most ediFabric Native reads at once, and streams those over 50 MB, or any file with `--stream`:
+
+- `parse` writes the JSON as ediFabric Native makes it, so the JSON, which is about seven times the size of the EDI, is never held in memory. A 150 MB 837P parses to 1.1 GB of JSON.
+- `validate` and `ack` keep only the report and the acknowledgment, and read just the segments with errors from the file.
+- `build` of a JSON file writes the EDI a segment at a time, with `--update-counts` setting the trailer counts as it goes. ediFabric Native reads the whole JSON, so it needs memory for that.
+- `split` splits the file a part at a time. `--edi` reads the whole file as text, so it isn't available for these files.
+
+The summary of a streamed `parse` or `validate` comes from the file's envelopes, without the model each transaction set was read with.
+
+`--jobs <n>` (`-j`) works on that many files at once in `parse`, `validate` and `ack`, and keeps the results in the order of the files.
+
+```bash
+edifabric validate inbound/ --recursive --snip 4 --jobs 4 --report junit -o results.xml
+```
 
 ### In CI pipelines
 
