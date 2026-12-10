@@ -12,6 +12,8 @@ Changes to the `edifabric` command. The tools are unchanged.
 - `--model-path <file>` for `parse`, `validate`, `ack`, `build` and `split`, a custom model's JSON, as `model_path` in the tools. It's added to ediFabric Native once for the command. An invalid model exits with 4.
 - `validate --report sarif` no longer keeps each file's text to find the line of each error.
 
+## 1.3.0
+
 - Uses `edifabric-x12` 2.0.0, with ediFabric Native 2.0.0. The online models now carry the rules of the HIPAA implementation guides, so `validate_edi`, `parse_edi`, `acknowledge_edi` and the `edifabric` command check them too, such as the patterns of a provider's NPI and ZIP code in an 837P. A file that passed before can now report errors, such as "Implementation pattern match failure" for a billing provider whose ZIP code has five digits instead of nine. The tools' arguments and output are unchanged.
 - `parse_edi` takes `typed_numbers`, which writes the R and Nn data elements, such as amounts and quantities, as JSON numbers instead of strings, with an Nn's implied decimals: `10050` in an N2 is `100.50`.
 - `build_edi` takes `use_models`, which builds each transaction by its model, as `parse_edi` finds it, and `model`, the name of the model to build every transaction by. A property name the model doesn't have is then an error that names it, such as "PatientControlNumbr_01 isn't an element of CLM_ClaimInformation", instead of being skipped, and typed numbers get their leading zeros and implied decimals back. It's off by default, so `build_edi` works as before; the Cloud server has it on by default.
