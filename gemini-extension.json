@@ -1,6 +1,6 @@
 {
   "name": "edifabric",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Validate, parse, build and acknowledge X12 and HIPAA EDI files locally with ediFabric Native. Your EDI files stay on your machine.",
   "mcpServers": {
     "edifabric": {
