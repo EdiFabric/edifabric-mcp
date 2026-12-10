@@ -1,5 +1,6 @@
 // ediFabric Native: one engine for each format's library, which holds its license and models.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { EdiError } from './errors.js';
 
@@ -35,6 +36,31 @@ export class Engine {
         this.map = this.loadMap(env[format.mapVariable]);
         this.binding.setMap(JSON.stringify(this.map));
         this.models = new Map();
+        this.queue = Promise.resolve();
+    }
+
+    /**
+     * Runs fn with the engine to itself. Native's models are shared by every call, so a custom model added for one
+     * operation must not be seen by another that runs while it awaits, such as a split writing its parts.
+     */
+    exclusive(fn) {
+        const run = this.queue.then(() => fn());
+        this.queue = run.catch(() => {});
+        return run;
+    }
+
+    /** Adds a model's JSON, which Native then uses before the map for the transactions it describes (2.0.0 and later). */
+    addModel(modelJson) {
+        try {
+            this.binding.addModel(modelJson);
+        } catch (error) {
+            throw this.explain(error);
+        }
+    }
+
+    /** Removes the models added with addModel. The map stays. */
+    clearModels() {
+        this.binding.clearModels();
     }
 
     get ParseMode() {
@@ -101,25 +127,72 @@ export class Engine {
      * Splits EDI text with ediFabric Native's splitter, one part at a time, so memory stays flat for large files.
      * split is { segment_id, segment_depth, loop_id }: ST for transactions, or the first segment of a repeating loop.
      * Yields the JSON of each transaction or loop, in file order, then the rest of the file: the interchanges with
-     * the arrays the parts came from left empty.
+     * the arrays the parts came from left empty. Each split is a session of its own (Native 2.0.0 and later), so
+     * splits that overlap, while one awaits between its parts, don't share Native's one-at-a-time splitter.
      */
     *split(edi, split) {
         this.ensureLicensed();
+        const config = JSON.stringify({ split });
+        let session;
         try {
-            for (const { payload, isLast } of this.binding.iterSplit(edi, this.ParseMode.JSON, JSON.stringify({ split })))
+            session = this.binding.openSplit
+                ? this.binding.openSplit(edi, this.ParseMode.JSON, config)
+                : this.binding.iterSplit(edi, this.ParseMode.JSON, config);
+            for (const { payload, isLast } of session)
                 yield { json: payload.toString('utf8'), isLast };
         } catch (error) {
             throw this.explain(error, edi);
+        } finally {
+            session?.close?.();
         }
     }
 
-    /** Builds EDI text from JSON. */
-    build(json, postfix) {
+    /**
+     * Builds EDI text from JSON. With models, it builds by the model of each transaction, as parse finds it, or by the
+     * map model named model: names the model doesn't have are errors, and typed numbers are built back.
+     */
+    build(json, postfix, { models = false, model } = {}) {
         this.ensureLicensed();
+        const buildByModels = () => this.binding.buildWithModels(json, postfix || null, model || null);
         try {
+            if (models || model)
+                return buildByModels();
             return this.binding.build(json, postfix || null);
         } catch (error) {
+            // Native writes why JSON doesn't fit the model only to its log. A model name that isn't in the map, and
+            // that EdiNation doesn't have either, is an unexpected error (501), with the reason also in the log.
+            if ((models || model) && (error.code === 637 || error.code === 501))
+                error.reason = this.reasonFromLog(buildByModels);
             throw this.explain(error);
+        }
+    }
+
+    /**
+     * Runs a call that failed again with Native's log on, and returns the errors it logged, or null. Native has one log
+     * for the process, and the server doesn't otherwise use it, so it's on only for this call.
+     */
+    reasonFromLog(call) {
+        if (typeof this.binding.initLogger !== 'function')
+            return null;
+        const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'edifabric-log-'));
+        const log = path.join(folder, 'native.log');
+        try {
+            this.binding.initLogger(log, this.binding.LogLevel.ERROR);
+            try {
+                call();
+            } catch {
+                // The same error again: what's wanted is in the log.
+            } finally {
+                this.binding.shutdownLogger();
+            }
+            const reasons = fs.readFileSync(log, 'utf8').split(/\r?\n/)
+                .map((line) => /^\S*\[[^\]]+\] \[\d+\] (.+)$/.exec(line)?.[1])
+                .filter(Boolean);
+            return reasons.length > 0 ? reasons.join(' ') : null;
+        } catch {
+            return null;
+        } finally {
+            fs.rmSync(folder, { recursive: true, force: true });
         }
     }
 
@@ -222,6 +295,14 @@ export class Engine {
         if (error instanceof EdiError || typeof error.code !== 'number')
             return error;
 
+        if (error.reason) {
+            const noModel = /No model was found|not found in EdiNation/.test(error.reason);
+            const hint = noModel
+                ? ` A model given as model is found by its name under the key transaction:model, in the map file in ${this.format.mapVariable} or from model_path.`
+                : '';
+            return new EdiError(`${error.reason}${hint}`, noModel ? 'model_not_found' : 'invalid_json');
+        }
+
         const message = error.nativeMessage || error.message;
         const license = this.token ? 'EDIFABRIC_TOKEN' : 'EDIFABRIC_SERIAL';
         switch (error.code) {
@@ -254,6 +335,8 @@ export class Engine {
                 return new EdiError(`${message}. The plan's quota is used up: the free Community plan allows 250 operations a day.`, 'quota');
             case 640:
                 return new EdiError(`${message}.`, 'license_server_unreachable');
+            case 641:
+                return new EdiError(`${message}. model_path must be a model's JSON, as EdiNation exports it or describe_spec uses it.`, 'invalid_model');
             default:
                 return new EdiError(`ediFabric Native error ${error.code}: ${message}`, 'native');
         }

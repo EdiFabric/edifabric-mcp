@@ -20,6 +20,12 @@ This repository is the local server, **ediFabric EDI Toolkit**: your EDI files s
 
 The tools detect the format from the file, and take an optional `format` to set it.
 
+Options that come with ediFabric Native 2.0.0:
+
+- `parse_edi` takes `typed_numbers`, which writes amounts, quantities and other numeric elements as JSON numbers instead of strings, with their implied decimals: `10050` in an N2 element is `100.50`.
+- `build_edi` takes `use_models`, which builds each transaction by its model, as `parse_edi` finds it. A property name the model doesn't have is then an error that names it, instead of being skipped, and typed numbers get their leading zeros and implied decimals back, so JSON parsed with `typed_numbers` needs it. `model` builds every transaction by the model of that name.
+- `parse_edi`, `validate_edi`, `acknowledge_edi`, `build_edi` and `split_edi` take `model_path`, a custom model's JSON file, for that call only. See [Models](#models).
+
 Try asking:
 
 - "Validate claims.837 at SNIP level 4 and explain each error."
@@ -60,7 +66,7 @@ Without `split`, `split_edi` works as before: it saves each transaction set as i
 
 ## Cloud server (no install)
 
-**ediFabric EDI Toolkit Cloud** runs the same tools as a remote MCP server, at `https://mcp.edifabric.com/mcp`, on the [ediFabric Cloud API](https://www.edifabric.com/docs/edifabric-cloud/introduction.html). Nothing to install: the assistant sends the EDI as text, up to 60,000 characters a call, and gets the results back, so it suits checking and explaining files rather than large batches. For files on disk, larger files, or EDI that must stay on your machine, install the local server below. On the Cloud server, `parse_edi` also takes `typed_numbers`, which writes amounts and other numeric elements as JSON numbers, and `build_edi` builds by each transaction's model, so a misspelled name is reported instead of written; `use_models` set to false turns that off.
+**ediFabric EDI Toolkit Cloud** runs the same tools as a remote MCP server, at `https://mcp.edifabric.com/mcp`, on the [ediFabric Cloud API](https://www.edifabric.com/docs/edifabric-cloud/introduction.html). Nothing to install: the assistant sends the EDI as text, up to 60,000 characters a call, and gets the results back, so it suits checking and explaining files rather than large batches. For files on disk, larger files, or EDI that must stay on your machine, install the local server below. Both servers take `typed_numbers` in `parse_edi` and `use_models` in `build_edi`. On the Cloud server, `build_edi` builds by the models unless `use_models` is false; on the local server, only when it's true.
 
 - **Claude (claude.ai, Claude Desktop and mobile):** connect it from its listing in Claude's directory, [ediFabric EDI Toolkit Cloud](https://claude.ai/directory/connectors/edifabric-cloud), and sign in with your ediFabric account. Or add it yourself: on Claude's **Plugins** page, **Add**, **Add custom connector**, with the name *ediFabric EDI Toolkit Cloud* and the URL `https://mcp.edifabric.com/mcp`. Choose **Sign in now** and **Use Claude's published identity**, then sign in with your ediFabric account.
 - **ChatGPT and Codex:** add it from its listing in their plugin directory, [ediFabric EDI Toolkit Cloud](https://chatgpt.com/plugins/plugin_asdk_app_6b09b1a10a548191a19d32a2364ae68c), and sign in with your ediFabric account. Use test or de-identified files there: OpenAI's directory doesn't allow plugins that process protected health information (PHI).
@@ -273,6 +279,8 @@ To use local or custom models, such as ones you made in the [EDI Spec Builder](h
 ```
 
 Each key is the transaction set and version from ST or GS. `location` is relative to the map file. Transactions that aren't in the map still use the online models, unless `EDIFABRIC_OFFLINE` is `true`.
+
+For a model you need now and then, such as one trading partner's, give its file as `model_path` instead. It's used for that call only, before the map and the online models, for the transactions it describes, and the file must be in an allowed folder. `build_edi` takes the name of a model, its `Model`, as `model`: one from `model_path`, or one the map has under the key `transaction:model`, such as `"837:Partner837P"`.
 
 `describe_spec` finds models the same way, so it describes your custom models too. It keeps the models it downloads in memory only, and never saves them.
 

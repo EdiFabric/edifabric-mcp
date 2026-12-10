@@ -7,28 +7,55 @@ import { allFormats, chooseFormat, chooseFormatForJson, getFormat } from './form
 import { besideInput, readText, writeText } from './files.js';
 import { isFolder, mergeFolder, splitToFolder } from './parts.js';
 
+/**
+ * Runs fn with the format's engine to itself. A custom model from model_path is added to Native for this operation
+ * only: it's used before the map for the transactions it describes, and removed when the operation ends.
+ */
+async function withEngine(format, modelPath, fn) {
+    const engine = getEngine(format);
+    const model = modelPath ? await readText(modelPath) : null;
+    return engine.exclusive(async () => {
+        if (!model)
+            return fn(engine);
+        engine.addModel(model);
+        try {
+            return await fn(engine);
+        } finally {
+            engine.clearModels();
+        }
+    });
+}
+
+function parseConfig(typed_numbers) {
+    return typed_numbers ? { json: { typed_numbers: true } } : null;
+}
+
 /** EDI to JSON, saved to output (by default the input path with .json added), with a summary of the contents. */
-export async function parseFile({ input, edi, output, format, overwrite = false, write = writeText }) {
+export async function parseFile({ input, edi, output, format, typed_numbers = false, model_path, overwrite = false, write = writeText }) {
     edi ??= await readText(input);
     const chosen = chooseFormat(format, edi);
-    const engine = getEngine(chosen);
-    const { json } = engine.parse(edi, engine.ParseMode.JSON);
+    const { json } = await withEngine(chosen, model_path, (engine) => engine.parse(edi, engine.ParseMode.JSON, parseConfig(typed_numbers)));
     const saved = await write(output || besideInput(input, '.json'), json, overwrite);
-    return { format: chosen.id, output_path: saved, ...chosen.summarize(JSON.parse(json)) };
+    return {
+        format: chosen.id,
+        output_path: saved,
+        ...(typed_numbers ? { typed_numbers: true, note: 'Numbers are JSON numbers: build this JSON back with use_models set to true.' } : {}),
+        ...chosen.summarize(JSON.parse(json)),
+    };
 }
 
 /** Validates an EDI file up to a SNIP level, and returns its errors. Writes nothing. */
-export async function validateFile({ input, edi, format, snip_level = 2, max_errors = 100 }) {
+export async function validateFile({ input, edi, format, snip_level = 2, max_errors = 100, model_path }) {
     edi ??= await readText(input);
     const chosen = chooseFormat(format, edi);
-    const engine = getEngine(chosen);
-    const { json, report } = engine.parse(edi, engine.ParseMode.JSON_VALIDATE, chosen.validateConfig({ snip_level, max_errors }));
+    const { json, report } = await withEngine(chosen, model_path,
+        (engine) => engine.parse(edi, engine.ParseMode.JSON_VALIDATE, chosen.validateConfig({ snip_level, max_errors })));
     return { format: chosen.id, ...chosen.describeErrors(report, edi), ...chosen.summarize(JSON.parse(json)) };
 }
 
 /** Validates an EDI file and saves its acknowledgment, by default next to it with the acknowledgment type added. */
 export async function acknowledgeFile({ input, edi, output, format, ack_type, include_accepted = true, suppress_ta1 = false,
-    snip_level = 2, max_errors = 100, overwrite = false, write = writeText }) {
+    snip_level = 2, max_errors = 100, model_path, overwrite = false, write = writeText }) {
     edi ??= await readText(input);
     const chosen = chooseFormat(format, edi);
     const ack = chosen.acknowledgment;
@@ -39,9 +66,8 @@ export async function acknowledgeFile({ input, edi, output, format, ack_type, in
     if (!ack.types.includes(type))
         throw new EdiError(`${chosen.name} acknowledgments can be ${ack.types.join(' or ')}.`, 'not_available');
 
-    const engine = getEngine(chosen);
     const config = { ...chosen.validateConfig({ snip_level, max_errors }), ...ack.config({ ack_type: type, include_accepted, suppress_ta1 }) };
-    const { report } = engine.parse(edi, engine.ParseMode.JSON_VALIDATE_ACK, config);
+    const { report } = await withEngine(chosen, model_path, (engine) => engine.parse(edi, engine.ParseMode.JSON_VALIDATE_ACK, config));
     if (!report.ack)
         throw new EdiError('No acknowledgment was generated. Set include_accepted to true to acknowledge a file without errors.', 'no_ack');
 
@@ -52,9 +78,11 @@ export async function acknowledgeFile({ input, edi, output, format, ack_type, in
 /**
  * JSON to EDI. The input is a JSON file, or a folder of parts from split, which are merged back into their
  * interchange first. The segments are written as they are, except that the trailer counts are set to match the
- * result when update_counts is true, the default for a folder.
+ * result when update_counts is true, the default for a folder. With use_models, a model or a model_path, it's built by
+ * the model of each transaction, so names the model doesn't have are errors, and typed numbers are built back.
  */
-export async function buildFile({ input, json, output, format, line_breaks = true, update_counts, overwrite = false, write = writeText }) {
+export async function buildFile({ input, json, output, format, line_breaks = true, update_counts, use_models = false, model,
+    model_path, overwrite = false, write = writeText }) {
     const folder = json === undefined && await isFolder(input);
     let merged = null;
     if (folder) {
@@ -66,7 +94,8 @@ export async function buildFile({ input, json, output, format, line_breaks = tru
     }
 
     const chosen = chooseFormatForJson(format, json);
-    let edi = getEngine(chosen).build(json, line_breaks ? '\n' : null);
+    const models = Boolean(use_models || model || model_path);
+    let edi = await withEngine(chosen, model_path, (engine) => engine.build(json, line_breaks ? '\n' : null, { models, model }));
     const recount = update_counts ?? folder;
     if (recount && chosen.updateCounts)
         edi = chosen.updateCounts(edi);
@@ -77,6 +106,7 @@ export async function buildFile({ input, json, output, format, line_breaks = tru
         output_path: saved,
         segment_count: chosen.countSegments(edi),
         ...(recount ? { counts_updated: true } : {}),
+        ...(models ? { built_by_models: true } : {}),
         ...(merged || {}),
     };
 }
@@ -86,12 +116,14 @@ export async function buildFile({ input, json, output, format, line_breaks = tru
  * repeating loop into JSON parts, which build merges back. Without one, each transaction set is saved as its own
  * EDI file, keeping the envelopes.
  */
-export async function splitFile({ input, edi, output_folder, format, split, overwrite = false }) {
+export async function splitFile({ input, edi, output_folder, format, split, model_path, overwrite = false }) {
     edi ??= await readText(input);
     const chosen = chooseFormat(format, edi);
-    const engine = getEngine(chosen);
     const folder = output_folder || besideInput(input, '-split');
+    return withEngine(chosen, model_path, (engine) => splitWith(engine, { input, edi, chosen, folder, split, overwrite }));
+}
 
+async function splitWith(engine, { input, edi, chosen, folder, split, overwrite }) {
     if (split) {
         const manifest = await splitToFolder({ engine, format: chosen, edi, folder, split, overwrite, source: input });
         return {

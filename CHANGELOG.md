@@ -2,8 +2,14 @@
 
 The version is set in `package.json`; `npm version` copies it into `server.json`, the Claude Code and Cursor plugins, the Claude Desktop bundle and the Gemini CLI extension. See [RELEASING.md](RELEASING.md).
 
-## Unreleased
+## 1.3.0
 
+- Uses `edifabric-x12` 2.0.0, with ediFabric Native 2.0.0. The online models now carry the rules of the HIPAA implementation guides, so `validate_edi`, `parse_edi`, `acknowledge_edi` and the `edifabric` command check them too, such as the patterns of a provider's NPI and ZIP code in an 837P. A file that passed before can now report errors, such as "Implementation pattern match failure" for a billing provider whose ZIP code has five digits instead of nine. The tools' arguments and output are unchanged.
+- `parse_edi` takes `typed_numbers`, which writes the R and Nn data elements, such as amounts and quantities, as JSON numbers instead of strings, with an Nn's implied decimals: `10050` in an N2 is `100.50`.
+- `build_edi` takes `use_models`, which builds each transaction by its model, as `parse_edi` finds it, and `model`, the name of the model to build every transaction by. A property name the model doesn't have is then an error that names it, such as "PatientControlNumbr_01 isn't an element of CLM_ClaimInformation", instead of being skipped, and typed numbers get their leading zeros and implied decimals back. It's off by default, so `build_edi` works as before; the Cloud server has it on by default.
+- `parse_edi`, `validate_edi`, `acknowledge_edi`, `build_edi` and `split_edi` take `model_path`, a custom model's JSON file, such as a trading partner's implementation guide. It's used for that call only, before the map and the online models, and calls to ediFabric Native wait for each other while it's in use, so it never applies to another call.
+- `split_edi` splits in a session of its own. Before, two splits at the same time shared ediFabric Native's one splitter, and the second could stop the first.
+- The test files have the valid NPI and nine-digit ZIP codes of the sample claims, so they stay valid with the online models.
 - The README links the server's listing on Glama, and says that on Linux ediFabric Native needs ICU (`libicu`), which slim container images may leave out.
 - `llms-install.md`, the steps an AI agent such as Cline follows to set up the server.
 - The `edifabric` command has its own npm package, [`edifabric`](https://www.npmjs.com/package/edifabric), in `packages/edifabric`, so `npx edifabric` runs it. It depends on `@edifabric/mcp` 1.x, so it needs a new version only when that range changes.
